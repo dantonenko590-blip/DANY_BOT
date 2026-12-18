@@ -1,25 +1,25 @@
 
 import os
 import json
-import time
 import urllib.request
 import urllib.parse
+from flask import Flask, request, jsonify
 
-TOKEN = os.getenv("BOT_TOKEN")
+app = Flask(__name__)
 
-if not TOKEN:
-    raise RuntimeError("Не найден BOT_TOKEN в переменных окружения")
+TOKEN = os.environ["BOT_TOKEN"]
+WEBHOOK_URL = os.environ["WEBHOOK_URL"]
 
 API = f"https://api.telegram.org/bot{TOKEN}/"
 
-users = set()
 states = {}
 
-def request(method, data=None):
+def telegram(method, data):
     url = API + method
-    payload = urllib.parse.urlencode(data or {}).encode()
-    req = urllib.request.Request(url, data=payload)
-    with urllib.request.urlopen(req, timeout=40) as response:
+    body = urllib.parse.urlencode(data).encode()
+    req = urllib.request.Request(url, data=body)
+
+    with urllib.request.urlopen(req, timeout=20) as response:
         return json.loads(response.read().decode())
 
 def send(chat_id, text, keyboard=None):
@@ -27,130 +27,120 @@ def send(chat_id, text, keyboard=None):
         "chat_id": chat_id,
         "text": text
     }
+
     if keyboard:
         data["reply_markup"] = json.dumps({
             "keyboard": keyboard,
             "resize_keyboard": True
         })
-    request("sendMessage", data)
+
+    telegram("sendMessage", data)
 
 def menu(chat_id):
     keyboard = [
-        ["📝 Рекламный текст", "🛍 Описание товара"],
-        ["💡 Бизнес-идеи", "📢 Пост для Telegram"],
+        ["📝 Реклама", "🛍 Описание товара"],
+        ["💡 Бизнес-идеи", "📢 Telegram-пост"],
         ["ℹ️ О боте"]
     ]
+
     send(
         chat_id,
-        "Привет! Я DANY BOT 🤖\n\n"
-        "Помогаю создавать тексты и идеи.\n"
-        "Выбери нужную функцию:",
+        "Привет! Это DANY BOT 🤖\n\n"
+        "Твой помощник для создания текстов и идей.\n"
+        "Выбери функцию:",
         keyboard
     )
 
-def generate_text(kind, user_text):
-    if kind == "ad":
-        return (
-            "📢 Рекламный текст\n\n"
-            f"Представляем: {user_text}!\n"
-            "Узнайте больше о предложении и его преимуществах.\n"
-            "Свяжитесь с продавцом для подробностей."
-        )
-
-    if kind == "product":
-        return (
-            "🛍 Описание товара\n\n"
-            f"{user_text}\n\n"
-            "Практичный выбор для тех, кто ценит "
-            "удобство и качество.\n"
-            "Уточните характеристики и наличие у продавца."
-        )
-
-    if kind == "post":
-        return (
-            "📢 Пост для Telegram\n\n"
-            f"Сегодня рассказываем о теме: {user_text}\n\n"
-            "Поделитесь своим мнением в комментариях!"
-        )
-
-    return "Неизвестная функция."
-
-def handle(chat_id, text):
-    if text == "/start":
+def handle(chat_id, message):
+    if message == "/start":
+        states.pop(chat_id, None)
         menu(chat_id)
         return
 
-    if text == "ℹ️ О боте":
+    if message == "ℹ️ О боте":
+        send(chat_id, "DANY BOT — помощник для создания контента.")
+        return
+
+    if message == "💡 Бизнес-идеи":
         send(
             chat_id,
-            "DANY BOT — помощник для создания "
-            "рекламы, описаний товаров и идей.\n\n"
-            "Проект находится в разработке."
+            "💡 Идеи небольших проектов:\n\n"
+            "1. Написание рекламных текстов.\n"
+            "2. Оформление Telegram-каналов.\n"
+            "3. Описания товаров.\n"
+            "4. Контент-планы.\n"
+            "5. Создание объявлений."
         )
         return
 
     options = {
-        "📝 Рекламный текст": "ad",
+        "📝 Реклама": "ad",
         "🛍 Описание товара": "product",
-        "📢 Пост для Telegram": "post"
+        "📢 Telegram-пост": "post"
     }
 
-    if text in options:
-        states[chat_id] = options[text]
-        send(chat_id, "Напиши тему или название товара:")
-        return
-
-    if text == "💡 Бизнес-идеи":
-        send(
-            chat_id,
-            "💡 Идеи небольших проектов:\n\n"
-            "1. Создание рекламных текстов.\n"
-            "2. Оформление Telegram-каналов.\n"
-            "3. Написание описаний товаров.\n"
-            "4. Создание контент-планов.\n"
-            "5. Помощь с объявлениями."
-        )
+    if message in options:
+        states[chat_id] = options[message]
+        send(chat_id, "Напиши название товара или тему:")
         return
 
     if chat_id in states:
         kind = states.pop(chat_id)
-        result = generate_text(kind, text)
+
+        if kind == "ad":
+            result = (
+                f"📢 РЕКЛАМА\n\n"
+                f"Представляем: {message}!\n"
+                "Узнайте больше о преимуществах предложения.\n"
+                "Свяжитесь с продавцом для подробностей."
+            )
+        elif kind == "product":
+            result = (
+                f"🛍 ОПИСАНИЕ ТОВАРА\n\n"
+                f"{message}\n\n"
+                "Практичный выбор для повседневных задач.\n"
+                "Уточните характеристики и наличие у продавца."
+            )
+        else:
+            result = (
+                f"📢 ПОСТ\n\n"
+                f"Сегодня поговорим о теме: {message}\n\n"
+                "Делитесь своим мнением в комментариях!"
+            )
+
         send(chat_id, result)
-        send(chat_id, "Можешь выбрать следующую функцию:")
         return
 
-    send(chat_id, "Выбери функцию в меню или напиши /start.")
+    send(chat_id, "Напиши /start, чтобы открыть меню.")
 
-def main():
-    print("DANY BOT запущен!")
+@app.route("/", methods=["GET"])
+def home():
+    return "DANY BOT is running!", 200
 
-    offset = 0
+@app.route("/webhook", methods=["POST"])
+def webhook():
+    update = request.get_json(silent=True) or {}
 
-    while True:
+    message = update.get("message", {})
+    chat = message.get("chat", {})
+    chat_id = chat.get("id")
+    text = message.get("text", "")
+
+    if chat_id and text:
         try:
-            updates = request("getUpdates", {
-                "offset": offset,
-                "timeout": 30
-            })
-
-            for update in updates.get("result", []):
-                offset = update["update_id"] + 1
-
-                message = update.get("message")
-                if not message:
-                    continue
-
-                chat_id = message["chat"]["id"]
-                text = message.get("text", "")
-
-                users.add(chat_id)
-
-                if text:
-                    handle(chat_id, text)
-
+            handle(chat_id, text)
         except Exception as error:
-            print("Ошибка:", error)
-            time.sleep(5)
+            print("Bot error:", error)
+
+    return jsonify({"ok": True})
+
+@app.route("/health", methods=["GET"])
+def health():
+    return jsonify({"status": "ok"})
 
 if __name__ == "__main__":
-    main()
+    telegram("setWebhook", {
+        "url": WEBHOOK_URL.rstrip("/") + "/webhook"
+    })
+
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))
